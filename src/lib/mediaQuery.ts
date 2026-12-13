@@ -1,5 +1,6 @@
 import { Query, Asset, Album, AssetField, MediaType } from 'expo-media-library';
-import type { AlbumMetadata } from 'expo-media-library';
+import type { AlbumMetadata, AssetMetadata } from 'expo-media-library';
+import { File } from 'expo-file-system';
 import type { FilterParams } from '../types';
 
 function shuffleArray<T>(arr: T[]): T[] {
@@ -11,6 +12,22 @@ function shuffleArray<T>(arr: T[]): T[] {
   return a;
 }
 
+function startOfDay(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+function endOfDay(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999);
+}
+
+async function fileSize(asset: Asset): Promise<number> {
+  try {
+    return new File(await asset.getUri()).size ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
 async function fetchRandom(n: number): Promise<Asset[]> {
   const all = await new Query()
     .eq(AssetField.MEDIA_TYPE, MediaType.IMAGE)
@@ -19,49 +36,53 @@ async function fetchRandom(n: number): Promise<Asset[]> {
 }
 
 async function fetchByAlbum(albumId: string): Promise<Asset[]> {
-  const albumMetas = await Album.getAlbumsMetadata();
-  const meta = albumMetas.find((m) => m.id === albumId);
-  if (!meta) return [];
-  const album = await Album.get(meta.title);
-  if (!album) return [];
   return new Query()
     .eq(AssetField.MEDIA_TYPE, MediaType.IMAGE)
-    .album(album)
+    .album(new Album(albumId))
     .exe();
 }
 
+// CREATION_TIME is in milliseconds on both platforms, although the docs say seconds.
 async function fetchByDateRange(start: Date, end: Date): Promise<Asset[]> {
   return new Query()
     .eq(AssetField.MEDIA_TYPE, MediaType.IMAGE)
-    .gte(AssetField.CREATION_TIME, start.getTime() / 1000)
-    .lte(AssetField.CREATION_TIME, end.getTime() / 1000)
+    .gte(AssetField.CREATION_TIME, start.getTime())
+    .lte(AssetField.CREATION_TIME, end.getTime())
     .orderBy({ key: AssetField.CREATION_TIME, ascending: false })
     .exe();
 }
 
 async function fetchLargest(n: number): Promise<Asset[]> {
-  const assets = await new Query()
+  // MediaStore and PhotoKit can't sort by file size, and reading every file is slow in a
+  // big library. Shortlist by pixel count, then rank the shortlist by actual size.
+  const metadata = await new Query()
     .eq(AssetField.MEDIA_TYPE, MediaType.IMAGE)
-    .limit(200)
-    .exe();
+    .exeForMetadata();
+
+  const pixels = (m: AssetMetadata) =>
+    m.width && m.height ? m.width * m.height : Number.MAX_SAFE_INTEGER;
+  const shortlist = metadata
+    .sort((a, b) => pixels(b) - pixels(a))
+    .slice(0, Math.max(1000, n * 5))
+    .map((m) => new Asset(m.id));
 
   const BATCH = 20;
-  const withSize: Array<{ asset: Asset; fileSize: number }> = [];
-
-  for (let i = 0; i < assets.length; i += BATCH) {
-    const batch = assets.slice(i, i + BATCH);
-    const infos = await Promise.all(batch.map((a) => a.getInfo()));
-    for (let j = 0; j < infos.length; j++) {
-      withSize.push({ asset: batch[j], fileSize: 0 });
-    }
+  const sized: { asset: Asset; size: number }[] = [];
+  for (let i = 0; i < shortlist.length; i += BATCH) {
+    const batch = shortlist.slice(i, i + BATCH);
+    const sizes = await Promise.all(batch.map(fileSize));
+    batch.forEach((asset, j) => sized.push({ asset, size: sizes[j] }));
   }
 
-  return withSize.slice(0, n).map((x) => x.asset);
+  return sized
+    .sort((a, b) => b.size - a.size)
+    .slice(0, n)
+    .map((x) => x.asset);
 }
 
 async function fetchByMonthYear(month: number, year: number): Promise<Asset[]> {
   const start = new Date(year, month - 1, 1);
-  const end = new Date(year, month, 1);
+  const end = new Date(new Date(year, month, 1).getTime() - 1);
   return fetchByDateRange(start, end);
 }
 
@@ -72,7 +93,7 @@ export async function fetchAssets(params: FilterParams): Promise<Asset[]> {
     case 'album':
       return fetchByAlbum(params.albumId!);
     case 'date-range':
-      return fetchByDateRange(params.dateStart!, params.dateEnd!);
+      return fetchByDateRange(startOfDay(params.dateStart!), endOfDay(params.dateEnd!));
     case 'largest-n':
       return fetchLargest(params.largestN ?? 20);
     case 'month-year':

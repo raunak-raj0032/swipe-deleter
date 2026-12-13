@@ -4,7 +4,7 @@ import { fetchAssets, getAllAlbumsMetadata } from '../lib/mediaQuery';
 import type { FilterParams } from '../types';
 
 export function useMediaLibraryPermission() {
-  return usePermissions();
+  return usePermissions({ granularPermissions: ['photo'] });
 }
 
 export async function loadAssets(params: FilterParams): Promise<Asset[]> {

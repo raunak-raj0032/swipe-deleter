@@ -1,42 +1,27 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
-  ActivityIndicator,
+  Pressable,
   StyleSheet,
-  SafeAreaView,
 } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Asset } from 'expo-media-library';
 import { useSwipeSession } from '../src/hooks/useSwipeSession';
 import { CardStack } from '../src/components/CardStack';
 import { ActionButtons } from '../src/components/ActionButtons';
+import { ReviewSummary } from '../src/components/ReviewSummary';
 import { ProgressBar } from '../src/components/ProgressBar';
 
 export default function SwipeScreen() {
-  const router = useRouter();
   const { assetIds } = useLocalSearchParams<{ assetIds: string }>();
-  const [assets, setAssets] = useState<Asset[] | null>(null);
+  // Asset constructor takes an ID and creates a lightweight instance
+  const [assets] = useState(() =>
+    (JSON.parse(assetIds ?? '[]') as string[]).map((id) => new Asset(id))
+  );
 
-  useEffect(() => {
-    const ids: string[] = JSON.parse(assetIds ?? '[]');
-    if (ids.length === 0) {
-      router.replace('/');
-      return;
-    }
-    // Asset constructor takes an ID and creates a lightweight instance
-    const instances = ids.map((id) => new Asset(id));
-    setAssets(instances);
-  }, []);
-
-  if (!assets) {
-    return (
-      <View style={styles.loading}>
-        <ActivityIndicator size="large" color="#E94057" />
-        <Text style={styles.loadingText}>Loading photos…</Text>
-      </View>
-    );
-  }
+  if (assets.length === 0) return <Redirect href="/" />;
 
   return <SwipeSessionView assets={assets} />;
 }
@@ -45,29 +30,44 @@ function SwipeSessionView({ assets }: { assets: Asset[] }) {
   const router = useRouter();
   const session = useSwipeSession(assets);
 
-  useEffect(() => {
-    if (session.sessionDone) {
-      router.replace({
-        pathname: '/results',
-        params: {
-          kept: String(session.keptAssets.length),
-          pendingDeleteIds: JSON.stringify(session.pendingDeletes.map((a) => a.id)),
-        },
-      });
-    }
-  }, [session.sessionDone]);
+  const [finishedEarly, setFinishedEarly] = useState(false);
 
-  if (session.sessionDone) {
+  function handleConfirm() {
+    router.replace({
+      pathname: '/results',
+      params: {
+        kept: String(session.keptAssets.length),
+        pendingDeleteIds: JSON.stringify(session.pendingDeletes.map((a) => a.id)),
+      },
+    });
+  }
+
+  if (session.sessionDone || finishedEarly) {
     return (
-      <View style={styles.loading}>
-        <ActivityIndicator color="#E94057" />
-      </View>
+      <SafeAreaView style={styles.safe}>
+        <ReviewSummary
+          keptCount={session.keptAssets.length}
+          deleteCount={session.pendingDeletes.length}
+          remainingCount={session.queue.length}
+          onConfirm={handleConfirm}
+          onBack={() => (session.sessionDone ? session.undo() : setFinishedEarly(false))}
+        />
+      </SafeAreaView>
     );
   }
 
   return (
     <SafeAreaView style={styles.safe}>
       <ProgressBar current={session.reviewedCount} total={session.totalCount} />
+      {session.canUndo && (
+        <Pressable
+          style={styles.finish}
+          onPress={() => setFinishedEarly(true)}
+          accessibilityRole="button"
+        >
+          <Text style={styles.finishText}>Finish now</Text>
+        </Pressable>
+      )}
 
       <View style={styles.stackArea}>
         <CardStack
@@ -94,14 +94,8 @@ function SwipeSessionView({ assets }: { assets: Asset[] }) {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#0F0F0F' },
-  loading: {
-    flex: 1,
-    backgroundColor: '#0F0F0F',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-  },
-  loadingText: { color: '#666', fontSize: 14 },
+  finish: { alignSelf: 'flex-end', paddingHorizontal: 20, paddingVertical: 8 },
+  finishText: { color: '#aaa', fontSize: 14, fontWeight: '600' },
   stackArea: {
     flex: 1,
     alignItems: 'center',

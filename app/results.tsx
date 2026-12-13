@@ -1,13 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
   Pressable,
   ActivityIndicator,
   StyleSheet,
-  SafeAreaView,
-  Alert,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Asset } from 'expo-media-library';
 import { useTrash } from '../src/hooks/useTrash';
@@ -19,35 +18,30 @@ export default function ResultsScreen() {
     pendingDeleteIds: string;
   }>();
   const { batchDelete, isDeleting } = useTrash();
-  const [deleteResult, setDeleteResult] = useState<{
-    deleted: number;
-    failed: number;
-  } | null>(null);
+  const [deletedCount, setDeletedCount] = useState(0);
+  const [remaining, setRemaining] = useState<Asset[] | null>(null);
+  const started = useRef(false);
 
   const keptCount = parseInt(kept ?? '0', 10);
-  const ids: string[] = JSON.parse(pendingDeleteIds ?? '[]');
+
+  async function runDelete(assets: Asset[]) {
+    const { succeeded, failed } = await batchDelete(assets);
+    setDeletedCount((n) => n + succeeded.length);
+    setRemaining(failed);
+  }
 
   useEffect(() => {
-    if (ids.length === 0) {
-      setDeleteResult({ deleted: 0, failed: 0 });
-      return;
-    }
-    const assets = ids.map((id) => new Asset(id));
-    batchDelete(assets)
-      .then((result) => setDeleteResult({ deleted: result.deleted, failed: result.failed }))
-      .catch((e: any) => {
-        Alert.alert('Delete error', e?.message ?? 'Some photos could not be deleted.');
-        setDeleteResult({ deleted: 0, failed: ids.length });
-      });
-  }, []);
+    if (started.current) return;
+    started.current = true;
+    const ids: string[] = JSON.parse(pendingDeleteIds ?? '[]');
+    runDelete(ids.map((id) => new Asset(id)));
+  });
 
-  if (isDeleting || deleteResult === null) {
+  if (isDeleting || remaining === null) {
     return (
       <View style={styles.loading}>
         <ActivityIndicator size="large" color="#E94057" />
-        <Text style={styles.loadingText}>
-          {ids.length > 0 ? 'Moving photos to trash…' : 'Loading…'}
-        </Text>
+        <Text style={styles.loadingText}>Deleting photos…</Text>
       </View>
     );
   }
@@ -59,18 +53,25 @@ export default function ResultsScreen() {
 
         <View style={styles.stats}>
           <StatCard value={keptCount} label="Kept" color="#4CAF50" icon="♥" />
-          <StatCard value={deleteResult.deleted} label="Deleted" color="#E94057" icon="✕" />
-          {deleteResult.failed > 0 && (
-            <StatCard value={deleteResult.failed} label="Failed" color="#FF9800" icon="⚠" />
+          <StatCard value={deletedCount} label="Deleted" color="#E94057" icon="✕" />
+          {remaining.length > 0 && (
+            <StatCard value={remaining.length} label="Not deleted" color="#FF9800" icon="⚠" />
           )}
         </View>
 
-        {deleteResult.failed > 0 && (
+        {remaining.length > 0 && (
           <View style={styles.failBanner}>
             <Text style={styles.failText}>
-              {deleteResult.failed} photo{deleteResult.failed > 1 ? 's' : ''} could not be
-              deleted. They may have been already removed or access was denied.
+              {remaining.length} photo{remaining.length > 1 ? 's were' : ' was'} not deleted. You may
+              have cancelled, or access was denied.
             </Text>
+            <Pressable
+              style={styles.retry}
+              onPress={() => runDelete(remaining)}
+              accessibilityRole="button"
+            >
+              <Text style={styles.retryText}>Try again</Text>
+            </Pressable>
           </View>
         )}
 
@@ -147,6 +148,8 @@ const styles = StyleSheet.create({
     maxWidth: 320,
   },
   failText: { color: '#FF9800', fontSize: 13, textAlign: 'center', lineHeight: 18 },
+  retry: { alignSelf: 'center', paddingTop: 12, paddingHorizontal: 16 },
+  retryText: { color: '#fff', fontSize: 15, fontWeight: '700' },
   btn: {
     backgroundColor: '#E94057',
     borderRadius: 14,

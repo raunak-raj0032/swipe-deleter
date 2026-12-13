@@ -29,7 +29,8 @@
         {
           "photosPermission": "SwipeDeleter needs your photo library to let you review and delete photos.",
           "savePhotosPermission": "SwipeDeleter needs permission to delete photos.",
-          "isAccessMediaLocationEnabled": true
+          "isAccessMediaLocationEnabled": false,
+          "granularPermissions": ["photo"]
         }
       ]
     ]

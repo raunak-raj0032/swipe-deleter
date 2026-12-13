@@ -7,8 +7,8 @@ import {
   ActivityIndicator,
   Alert,
   StyleSheet,
-  SafeAreaView,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import type { AlbumMetadata } from 'expo-media-library';
 import type { FilterMode, FilterParams } from '../src/types';

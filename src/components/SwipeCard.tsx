@@ -5,6 +5,7 @@ import Animated, {
   useSharedValue,
   useAnimatedStyle,
   withSpring,
+  withTiming,
   runOnJS,
   interpolate,
   Extrapolation,
@@ -16,6 +17,7 @@ import { SwipeOverlay } from './SwipeOverlay';
 const SCREEN_WIDTH = Dimensions.get('window').width;
 const SWIPE_THRESHOLD = SCREEN_WIDTH * 0.38;
 const VELOCITY_THRESHOLD = 800;
+const EXIT_DURATION = 200;
 
 interface Props {
   asset: Asset;
@@ -32,15 +34,30 @@ export function SwipeCard({ asset, onSwipeLeft, onSwipeRight, isTop, behindProgr
 
   useEffect(() => {
     asset.getInfo().then(setInfo).catch(() => {});
-  }, [asset.id]);
+  }, [asset]);
+
+  // Reports the decision once the card has left the screen, because that unmounts it.
+  function flyOut(direction: 1 | -1, onDone: () => void) {
+    'worklet';
+    if (behindProgress) {
+      behindProgress.set(withTiming(1, { duration: EXIT_DURATION }));
+    }
+    translateX.set(withTiming(
+      direction * SCREEN_WIDTH * 1.5,
+      { duration: EXIT_DURATION },
+      (finished) => {
+        if (finished) runOnJS(onDone)();
+      }
+    ));
+  }
 
   const pan = Gesture.Pan()
     .enabled(isTop)
     .onUpdate((e) => {
-      translateX.value = e.translationX;
-      translateY.value = e.translationY * 0.3;
+      translateX.set(e.translationX);
+      translateY.set(e.translationY * 0.3);
       if (behindProgress) {
-        behindProgress.value = Math.min(Math.abs(e.translationX) / SWIPE_THRESHOLD, 1);
+        behindProgress.set(Math.min(Math.abs(e.translationX) / SWIPE_THRESHOLD, 1));
       }
     })
     .onEnd((e) => {
@@ -50,18 +67,14 @@ export function SwipeCard({ asset, onSwipeLeft, onSwipeRight, isTop, behindProgr
         e.translationX > SWIPE_THRESHOLD || e.velocityX > VELOCITY_THRESHOLD;
 
       if (shouldLeft) {
-        translateX.value = withSpring(-SCREEN_WIDTH * 1.5, { velocity: e.velocityX });
-        translateY.value = withSpring(e.translationY);
-        runOnJS(onSwipeLeft)();
+        flyOut(-1, onSwipeLeft);
       } else if (shouldRight) {
-        translateX.value = withSpring(SCREEN_WIDTH * 1.5, { velocity: e.velocityX });
-        translateY.value = withSpring(e.translationY);
-        runOnJS(onSwipeRight)();
+        flyOut(1, onSwipeRight);
       } else {
-        translateX.value = withSpring(0, { damping: 20, stiffness: 300 });
-        translateY.value = withSpring(0, { damping: 20, stiffness: 300 });
+        translateX.set(withSpring(0, { damping: 20, stiffness: 300 }));
+        translateY.set(withSpring(0, { damping: 20, stiffness: 300 }));
         if (behindProgress) {
-          behindProgress.value = withSpring(0);
+          behindProgress.set(withSpring(0));
         }
       }
     });
@@ -83,7 +96,7 @@ export function SwipeCard({ asset, onSwipeLeft, onSwipeRight, isTop, behindProgr
   });
 
   const date = info?.creationTime
-    ? new Date(info.creationTime * 1000).toLocaleDateString(undefined, {
+    ? new Date(info.creationTime).toLocaleDateString(undefined, {
         year: 'numeric',
         month: 'short',
         day: 'numeric',

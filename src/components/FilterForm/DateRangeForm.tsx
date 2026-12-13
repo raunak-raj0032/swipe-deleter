@@ -12,8 +12,8 @@ export function DateRangeForm({ params, onChange }: Props) {
   const [showStart, setShowStart] = useState(false);
   const [showEnd, setShowEnd] = useState(false);
 
-  const start = params.dateStart ?? new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
   const end = params.dateEnd ?? new Date();
+  const start = params.dateStart ?? end;
 
   const fmt = (d: Date) =>
     d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });

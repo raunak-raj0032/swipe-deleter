@@ -42,10 +42,10 @@ src/
   types.ts               # FilterParams, FilterMode, SwipeDecision, PhotoDecision
   lib/
     mediaQuery.ts        # All 5 Query strategies using expo-media-library Query class
-    trash.ts             # asset.delete() per asset, returns {succeeded, failed}
+    trash.ts             # Asset.delete() in chunks of 500, returns {succeeded, failed}
   hooks/
     useMediaLibrary.ts   # usePermissions() wrapper + loadAssets() / loadAlbums()
-    useSwipeSession.ts   # queue / keptAssets / pendingDeletes state machine + undo
+    useSwipeSession.ts   # decisions list; queue / keptAssets / pendingDeletes derive from it
     useTrash.ts          # batchDelete() with isDeleting flag
   components/
     SwipeCard.tsx        # Pan gesture + Reanimated animated card; loads AssetInfo async on mount
@@ -53,6 +53,7 @@ src/
     SwipeOverlay.tsx     # KEEP/DELETE labels driven by translateX SharedValue
     ActionButtons.tsx    # Undo / Delete / Keep tap targets
     ProgressBar.tsx
+    ReviewSummary.tsx    # Confirmation step before anything is deleted
     FilterForm/          # One component per filter mode (RandomNForm, AlbumForm, DateRangeForm, SizeForm, MonthYearForm)
 ```
 
@@ -61,11 +62,10 @@ src/
 This is **not** the old `getAssetsAsync` / `deleteAssetsAsync` API. Key points:
 
 - **Querying**: `new Query().eq(AssetField.MEDIA_TYPE, MediaType.IMAGE).limit(50).exe()` → `Asset[]`
-- **Asset info**: `asset.getInfo()` → `AssetInfo` (has `uri`, `filename`, `creationTime` in seconds)
+- **Asset info**: `asset.getInfo()` → `AssetInfo` (has `uri`, `filename`, `creationTime` in milliseconds)
 - **Albums**: `Album.getAlbumsMetadata()` → `AlbumMetadata[]` (has `id`, `title`); `Album.get(title)` → `Album | null`
-- **Deletion**: `asset.delete()` per instance — iOS moves to Recently Deleted, Android 11+ shows a system dialog
-- `creationTime` in `AssetInfo` is in **seconds** (multiply by 1000 for `Date`)
-- Query `gte/lte` on `AssetField.CREATION_TIME` expects **seconds** as well
+- **Deletion**: `Asset.delete(assets)` (static) deletes a batch with one system dialog. iOS moves photos to Recently Deleted; **Android deletes them permanently**
+- `creationTime` and query `gte/lte` on `AssetField.CREATION_TIME` use **milliseconds**. The library docs say seconds, but the native code on both platforms uses milliseconds (checked in v58.0.15)
 
 ### Swipe animation
 
@@ -73,7 +73,7 @@ This is **not** the old `getAssetsAsync` / `deleteAssetsAsync` API. Key points:
 
 ### Deletion flow
 
-Deletions are **not** executed on each swipe. `useSwipeSession` accumulates them in `pendingDeletes: Asset[]`. `ResultsScreen` calls `batchDelete()` once after the session ends, which calls `asset.delete()` on each via `Promise.allSettled`. This minimises Android system-dialog prompts to one batch.
+Deletions are **not** executed on each swipe. `useSwipeSession` records decisions, and `ReviewSummary` (shown in `SwipeScreen` after the last photo or "Finish now") asks the user to confirm or undo. Only then does `ResultsScreen` call `batchDelete()`, which deletes in chunks of 500 with one system dialog per chunk. A declined dialog deletes nothing from that chunk and can be retried.
 
 ### Permissions
 

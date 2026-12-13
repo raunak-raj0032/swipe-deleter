@@ -1,22 +1,37 @@
-import type { Asset } from 'expo-media-library';
+import { Platform } from 'react-native';
+import { Asset } from 'expo-media-library';
 
-export async function trashAssets(assets: Asset[]): Promise<{
+// Android passes the URIs through a Binder transaction, which has a size limit.
+const CHUNK_SIZE = 500;
+
+export interface TrashResult {
   succeeded: Asset[];
   failed: Asset[];
-}> {
-  if (assets.length === 0) return { succeeded: [], failed: [] };
+}
 
-  const results = await Promise.allSettled(assets.map((a) => a.delete()));
-  const succeeded: Asset[] = [];
-  const failed: Asset[] = [];
-
-  for (let i = 0; i < results.length; i++) {
-    if (results[i].status === 'fulfilled') {
-      succeeded.push(assets[i]);
-    } else {
-      failed.push(assets[i]);
-    }
+/**
+ * Deletes assets with as few system dialogs as possible. The system asks the user
+ * to confirm each chunk, and a chunk is deleted in full or not at all.
+ *
+ * iOS moves photos to Recently Deleted. Android deletes them permanently.
+ */
+export async function trashAssets(assets: Asset[]): Promise<TrashResult> {
+  // Before Android 11 there is no dialog, and the batch call hides individual failures.
+  if (Platform.OS === 'android' && Platform.Version < 30) {
+    const results = await Promise.allSettled(assets.map((a) => a.delete()));
+    return {
+      succeeded: assets.filter((_, i) => results[i].status === 'fulfilled'),
+      failed: assets.filter((_, i) => results[i].status === 'rejected'),
+    };
   }
 
-  return { succeeded, failed };
+  for (let i = 0; i < assets.length; i += CHUNK_SIZE) {
+    try {
+      await Asset.delete(assets.slice(i, i + CHUNK_SIZE));
+    } catch {
+      // Usually the user declined, so don't prompt again for the remaining chunks.
+      return { succeeded: assets.slice(0, i), failed: assets.slice(i) };
+    }
+  }
+  return { succeeded: assets, failed: [] };
 }
